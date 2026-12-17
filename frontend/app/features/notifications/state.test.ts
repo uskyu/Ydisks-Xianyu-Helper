@@ -1,6 +1,6 @@
 import { expect,test } from 'vitest';
 import type { NotificationChannel } from './api';
-import { buildNotificationPayload,emptyNotificationForm,isCurrentNotificationRequest,manualNotificationChannelTypes,normalizeNotificationForm,notificationErrorMessage,notificationEventSummary,notificationEvents,notificationChannelTypes,validateNotificationForm } from './state';
+import { buildNotificationPayload,channelPreservesConfig,emptyNotificationForm,isCurrentNotificationRequest,manualNotificationChannelTypes,normalizeNotificationForm,notificationErrorMessage,notificationEventSummary,notificationEvents,notificationChannelTypes,validateNotificationForm } from './state';
 import type { NotificationForm } from './types';
 
 // createForm 创建通知渠道校验使用的最小表单对象。
@@ -73,11 +73,11 @@ test('通知表单覆盖各渠道归一化和独立 SMTP 校验',
   // 表单分支测试验证非邮件、继承 SMTP 和独立 SMTP 三条保存路径。
   () => {
     expect(emptyNotificationForm()).toMatchObject({ name: '', type: 'bark', enabled: true, config: {}, event_types: [] });
-    // webhook 是非邮件渠道配置复制测试使用的渠道对象。
+    // webhook 摘要不含凭据，编辑时应沿用服务端保存的配置。
     const webhook = { id: 'webhook-1', name: 'Webhook', type: 'webhook', config: { webhook_url: 'https://example.com' }, enabled: false } as NotificationChannel;
     // smtp 是继承或补全独立 SMTP 配置时使用的系统设置。
     const smtp = { smtp_server: 'smtp.example.com', smtp_port: 465, smtp_user: 'sender@example.com', smtp_password: 'secret', smtp_from_address: 'sender@example.com' };
-    expect(normalizeNotificationForm(webhook, smtp)).toMatchObject({ name: 'Webhook', type: 'webhook', enabled: false, config: { webhook_url: 'https://example.com' }, event_types: [] });
+    expect(normalizeNotificationForm(webhook, smtp)).toMatchObject({ name: 'Webhook', type: 'webhook', enabled: false, config: {}, preserveConfig: true, event_types: [] });
     // inherited 是未开启独立 SMTP 时的邮件渠道表单。
     const inherited = normalizeNotificationForm({ id: 'email-1', name: '邮件', type: 'email', config: { to_email: 'to@example.com' }, enabled: true }, smtp);
     expect(inherited.config).toMatchObject({ to_email: 'to@example.com', use_custom_smtp: false });
@@ -100,4 +100,23 @@ test('邮件编辑保留现有 SMTP，显式替换仍需完整配置', /* preser
   expect(validateNotificationForm({ ...form, preserveSMTP: false })).toContain('SMTP 服务器');
   expect(validateNotificationForm({ ...form, config: {} })).toContain('收件邮箱');
   expect(buildNotificationPayload({ ...form, preserveSMTP: false, config: { to_email: 'new@example.com', use_custom_smtp: false } })).toMatchObject({ config: { to_email: 'new@example.com', use_custom_smtp: false } });
+});
+
+test('脱敏渠道编辑沿用服务器配置，显式替换仍校验凭据', /* 验证渠道摘要不携带凭据时编辑不会覆盖服务端配置。 */ () => {
+  // channel 是从服务端收到的 Bark 脱敏摘要。
+  const channel = { id: 'bark-1', ...createForm({ type: 'bark', config: {} }) } as NotificationChannel;
+  // preserved 是没有凭据的编辑表单状态。
+  const preserved = normalizeNotificationForm(channel, {});
+  expect(channelPreservesConfig('bark')).toBe(true);
+  expect(channelPreservesConfig('email')).toBe(false);
+  expect(channelPreservesConfig('feishu_app')).toBe(false);
+  expect(preserved.config).toEqual({});
+  expect(preserved.preserveConfig).toBe(true);
+  expect(validateNotificationForm(preserved)).toBe('');
+  expect(buildNotificationPayload(preserved)).not.toHaveProperty('config');
+
+  // replacement 是用户显式选择重新配置后尚未填写必填字段的表单。
+  const replacement = { ...preserved, preserveConfig: false };
+  expect(validateNotificationForm(replacement)).toContain('Bark 服务器');
+  expect(buildNotificationPayload({ ...replacement, config: { server_url: 'https://api.day.app', device_key: 'new-key' } }).config).toEqual({ server_url: 'https://api.day.app', device_key: 'new-key' });
 });

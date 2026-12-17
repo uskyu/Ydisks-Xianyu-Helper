@@ -620,3 +620,29 @@ func TestEmailRecipientPatchRejectsAmbiguousUpdates(t *testing.T) {
 		t.Fatal("空收件地址必须拒绝")
 	}
 }
+
+// TestUpdateChannelTypeChangeRequiresConfig 验证更换渠道类型时必须同时提供新类型配置。
+func TestUpdateChannelTypeChangeRequiresConfig(t *testing.T) {
+	// barkType 是目标渠道类型；oldConfig 和 newConfig 都是虚构测试配置。
+	barkType := "bark"
+	// oldConfig 是原通知渠道的虚构配置。
+	oldConfig := `{"webhook_url":"https://old.example.invalid"}`
+	// newConfig 是用户显式提交的新类型虚构配置。
+	newConfig := `{"server_url":"https://bark.example.invalid","device_key":"fixture-key"}`
+
+	// 类型变化但缺少配置时，拒绝操作且不写入记录。
+	rejected := &channelRepositoryStub{record: &ChannelRecord{Name: "旧名", Type: "webhook", Config: oldConfig, Enabled: true}}
+	// rejectErr 是缺少新配置时的更新结果。
+	rejectErr := NewChannelService(rejected, nil).UpdateChannel(context.Background(), 7, 1, ChannelPatch{Type: &barkType})
+	if !errors.Is(rejectErr, ErrChannelInvalidInput) || rejected.updatedRecord != nil {
+		t.Fatalf("类型变更缺少配置必须拒绝：err=%v record=%+v", rejectErr, rejected.updatedRecord)
+	}
+
+	// 类型与新配置同时更新时允许替换。
+	replaced := &channelRepositoryStub{record: &ChannelRecord{Name: "旧名", Type: "webhook", Config: oldConfig, Enabled: true}}
+	// replaceErr 是类型和新配置一同提交时的更新结果。
+	replaceErr := NewChannelService(replaced, nil).UpdateChannel(context.Background(), 7, 1, ChannelPatch{Type: &barkType, Config: &newConfig})
+	if replaceErr != nil || replaced.updatedRecord == nil || replaced.updatedRecord.Type != "bark" || replaced.updatedRecord.Config != newConfig {
+		t.Fatalf("类型与新配置同时提交应成功：err=%v record=%+v", replaceErr, replaced.updatedRecord)
+	}
+}

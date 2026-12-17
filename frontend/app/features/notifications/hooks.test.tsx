@@ -112,6 +112,17 @@ describe('useNotifications', /* 当前回调处理通知渠道、SMTP 和动作�
     hook.unmount();
   });
 
+  test('编辑已有 Bark 渠道只改订阅时省略服务端凭据', /* 从脱敏摘要保存时不得用空配置覆盖已保存的通知凭据。 */ async () => {
+    // hook 是 Bark 渠道编辑场景的通知状态。
+    const hook = renderHook(/* createHook 创建普通用户通知状态。 */ () => useNotifications(false));
+    await waitFor(/* loadingAssertion 等待渠道摘要加载完成。 */ () => expect(hook.result.current.loading).toBe(false));
+    await act(/* editAction 打开只含脱敏字段的 Bark 渠道。 */ async () => hook.result.current.openEdit({ ...channelFixture, config: {} }));
+    await act(/* eventAction 仅修改安全验证通知订阅。 */ () => hook.result.current.setForm(/* current 保留表单其他值。 */ current => ({ ...current, event_types: ['security_verification'] })));
+    await act(/* saveAction 保存修改后的事件筛选。 */ async () => hook.result.current.handleSave());
+    expect(updateChannelMock).toHaveBeenCalledWith('channel-1', { name: '测试渠道', type: 'bark', event_types: ['security_verification'], enabled: true }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    hook.unmount();
+  });
+
   // 脱敏 SMTP 配置保存测试验证缺省密码不会被意外清空。
   test('脱敏 SMTP 配置保存时不会意外清空服务端密码', /* 当前回调验证敏感字段保留语义。 */ async () => {
     getSmtpMock.mockResolvedValueOnce({

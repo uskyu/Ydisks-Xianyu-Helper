@@ -293,6 +293,10 @@ func (s *ChannelService) UpdateChannel(ctx context.Context, userID, channelID in
 		record.Name = *patch.Name
 	}
 	if patch.Type != nil {
+		// 渠道类型变化必须同时提交新配置，防止旧凭据被新协议错误复用。
+		if *patch.Type != record.Type && patch.Config == nil {
+			return ErrChannelInvalidInput
+		}
 		record.Type = *patch.Type
 	}
 	if patch.Config != nil {
