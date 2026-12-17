@@ -3,7 +3,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { enableCustomSMTP } from '../../../../notificationEmailConfig';
 import type { NotificationChannel,NotificationChannelType,NotificationEventType,SystemSettings } from '../api';
-import { manualNotificationChannelTypes,notificationChannelTypes } from '../state';
+import { channelPreservesConfig,manualNotificationChannelTypes,notificationChannelTypes } from '../state';
 import type { NotificationForm } from '../types';
 import { NotificationEventSelector } from './NotificationEventSelector';
 
@@ -33,6 +33,10 @@ export interface NotificationChannelModalProps {
 
 // NotificationChannelModal 渲染渠道字段、SMTP 覆盖项和事件绑定表单。
 export const NotificationChannelModal: React.FC<NotificationChannelModalProps> = ({ showModal, editing, form, setForm, smtp, showChannelSmtpPassword, setShowChannelSmtpPassword, saving, onClose, onSave }) => {
+  // keepingConfig 表示编辑时沿用服务器保存的渠道凭据。
+  const keepingConfig = form.preserveConfig === true;
+  // canReplaceConfig 只允许在原渠道类型下切换是否保留配置。
+  const canReplaceConfig = editing !== null && channelPreservesConfig(editing.type) && form.type === editing.type;
   // meta 是当前渠道类型对应的字段和指南。
   const meta = notificationChannelTypes[form.type];
   // handleNameChange 更新渠道名称。
@@ -44,10 +48,10 @@ export const NotificationChannelModal: React.FC<NotificationChannelModalProps> =
   const handleTypeChange = (event: React.MouseEvent<HTMLButtonElement>) => {
     // type 是按钮数据属性中的目标渠道类型。
     const type = event.currentTarget.dataset.type as NotificationChannelType | undefined;
-    if (!type) return;
+    if (!type || type === form.type) return;
     setForm(
       // nextFormUpdater 使用函数式更新渠道类型。
-      current => ({ ...current, type, config: {}, preserveSMTP: false }),
+      current => ({ ...current, type, config: {}, preserveSMTP: false, preserveConfig: editing !== null && channelPreservesConfig(type) && editing.type === type }),
     );
   };
   // handleConfigFieldChange 更新普通或独立 SMTP 配置字段。
@@ -93,6 +97,11 @@ export const NotificationChannelModal: React.FC<NotificationChannelModalProps> =
     // nextPasswordState 使用函数式更新密码显示状态。
     value => !value,
   );
+  // handleToggleConfigPreservation 在沿用服务端凭据与显式替换之间切换。
+  const handleToggleConfigPreservation = () => setForm(
+    // current 是当前通知渠道表单。
+    current => ({ ...current, config: {}, preserveConfig: !keepingConfig }),
+  );
   // renderGuideStep 渲染当前渠道指南中的单个步骤。
   const renderGuideStep = (step: string, index: number) => <li key={index}>{step}</li>;
 
@@ -121,13 +130,14 @@ export const NotificationChannelModal: React.FC<NotificationChannelModalProps> =
               )}
             </div>
           </div>
-          <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 space-y-2"><div className="flex items-center gap-2"><Bell className="w-4 h-4 text-amber-600" /><span className="text-sm font-bold text-amber-800">如何获取 {meta.label} 配置？</span></div><ol className="space-y-1.5 text-xs text-amber-900/90 leading-5 list-decimal pl-5">{meta.guide.steps.map(renderGuideStep)}</ol>{meta.guide.urlFormat && <div className="text-xs text-amber-900/90"><span className="font-bold">格式示例：</span><code className="mt-1 block bg-amber-100/70 px-2.5 py-1.5 rounded-lg break-all font-mono text-[11px]">{meta.guide.urlFormat}</code></div>}{meta.guide.note && <p className="text-xs text-amber-800/80 leading-5 pt-1">💡 {meta.guide.note}</p>}</div>
-          <div className="space-y-3">
+          {canReplaceConfig && <div className="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm"><p>{keepingConfig ? `保存时会沿用已有的 ${meta.label} 配置。` : `保存会替换整套 ${meta.label} 配置，请重新填写必填项。`}</p><button type="button" className="mt-2 font-bold text-blue-700" onClick={handleToggleConfigPreservation}>{keepingConfig ? `重新配置 ${meta.label}` : '沿用原配置'}</button></div>}
+          {!keepingConfig && <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 space-y-2"><div className="flex items-center gap-2"><Bell className="w-4 h-4 text-amber-600" /><span className="text-sm font-bold text-amber-800">如何获取 {meta.label} 配置？</span></div><ol className="space-y-1.5 text-xs text-amber-900/90 leading-5 list-decimal pl-5">{meta.guide.steps.map(renderGuideStep)}</ol>{meta.guide.urlFormat && <div className="text-xs text-amber-900/90"><span className="font-bold">格式示例：</span><code className="mt-1 block bg-amber-100/70 px-2.5 py-1.5 rounded-lg break-all font-mono text-[11px]">{meta.guide.urlFormat}</code></div>}{meta.guide.note && <p className="text-xs text-amber-800/80 leading-5 pt-1">💡 {meta.guide.note}</p>}</div>}
+          {!keepingConfig && <div className="space-y-3">
             {meta.fields.map(
               // field 是当前渠道配置字段。
               field => <div key={field.key} className="space-y-2"><label className="block text-sm font-bold text-gray-800">{field.label}{field.required && <span className="text-red-500 ml-1">*</span>}</label><input data-field={field.key} type={field.type === 'password' ? 'password' : field.type === 'number' ? 'number' : 'text'} value={String(form.config[field.key] || '')} onChange={handleConfigFieldChange} placeholder={field.placeholder} className="w-full ios-input px-4 py-3 rounded-xl text-sm" />{field.help && <p className="text-xs text-gray-500">{field.help}</p>}</div>,
             )}
-          </div>
+          </div>}
           {form.type === 'email' && form.preserveSMTP && (
             <div className="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm">
               <p>保留已保存的 SMTP 配置（{form.config.use_custom_smtp ? '自定义发件配置' : '继承系统配置'}），本次仅更新收件邮箱和渠道信息。</p>
